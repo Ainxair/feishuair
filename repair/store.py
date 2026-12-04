@@ -83,6 +83,13 @@ class Store:
                 raise WorkflowError("只能提交自己的报修表单。")
             return ticket["id"]
 
+    def recent_for_reporter(self, reporter):
+        with self.connection() as db:
+            return db.execute("""
+                SELECT id, location, status FROM tickets
+                WHERE reporter=? ORDER BY id DESC LIMIT 5
+            """, (reporter,)).fetchall()
+
     def change(self, ticket_id, actor, message_id, result=None):
         if actor not in self.operators:
             raise WorkflowError("只有指定运维人员可以操作工单。")

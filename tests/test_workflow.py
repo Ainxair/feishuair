@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from repair.feishu import callback, deliver_one
+from repair.feishu import callback, deliver_one, send_private_reply
 from repair.store import Store, WorkflowError
 
 
@@ -114,3 +114,35 @@ def test_rejects_missing_fields_and_wrong_reporter(workflow):
     with pytest.raises(WorkflowError, match="不可用"):
         callback(store, event("other", "form", {"op": "create", "reporter": "employee"}, {}))
     assert not deliver_one(store, transport, "ops-group", "app")
+
+
+def test_my_tickets_show_only_reporters_latest_five_with_current_status(workflow):
+    store, transport = workflow
+    for index in range(1, 7):
+        latest = store.create(f"form-{index}", "employee", f"地点{index}", "无信号")
+    store.create("other-form", "other", "其他人的地点", "网络断开")
+    drain(store, transport)
+    store.change(latest, "ops-a", "group-message")
+    send_private_reply(store, transport, "employee", "query-1", "我的工单")
+    receiver_type, receiver, kind, content, uuid = transport.sent[-1]
+    assert (receiver_type, receiver, kind) == ("open_id", "employee", "text")
+    assert content["text"].splitlines()[1:] == [
+        "BX-0006 · 地点6 · 处理中",
+        "BX-0005 · 地点5 · 待认领",
+        "BX-0004 · 地点4 · 待认领",
+        "BX-0003 · 地点3 · 待认领",
+        "BX-0002 · 地点2 · 待认领",
+    ]
+    store.change(latest, "ops-a", "group-message", "已修复")
+    send_private_reply(store, transport, "employee", "query-2", "我的工单")
+    assert "BX-0006 · 地点6 · 已完成" in transport.sent[-1][3]["text"]
+    send_private_reply(store, transport, "other", "query-3", "我的工单")
+    assert transport.sent[-1][3]["text"].splitlines()[1:] == ["BX-0007 · 其他人的地点 · 待认领"]
+
+
+def test_private_commands_show_empty_state_and_keep_report_form(workflow):
+    store, transport = workflow
+    send_private_reply(store, transport, "employee", "query", "我的工单")
+    assert "还没有工单" in transport.sent[-1][3]["text"]
+    send_private_reply(store, transport, "employee", "report", "报修")
+    assert transport.sent[-1][2] == "interactive"

@@ -143,6 +143,20 @@ def deliver_one(store, messenger, group_id, app_id):
     return True
 
 
+def send_private_reply(store, messenger, actor, source_message, command):
+    uuid = hashlib.sha256(f"{command}:{source_message}".encode()).hexdigest()[:32]
+    if command == "报修":
+        messenger.send("open_id", actor, "interactive", report_card(actor), uuid)
+        return
+    tickets = store.recent_for_reporter(actor)
+    lines = [
+        f"{ticket_number(row['id'])} · {row['location']} · {STATUS[row['status']][0]}"
+        for row in tickets
+    ]
+    text = "\n".join(["我的工单 · 最近 5 张", *lines]) if lines else "你还没有工单。发送「报修」可以提交一张。"
+    messenger.send("open_id", actor, "text", {"text": text}, uuid)
+
+
 def run(store, app_id, secret, group_id):
     import lark_oapi as lark
     from lark_oapi.event.callback.model.p2_card_action_trigger import P2CardActionTriggerResponse
@@ -159,12 +173,11 @@ def run(store, app_id, secret, group_id):
                 LOG.exception("处理待发送消息失败")
             stop.wait(1)
 
-    def send_form(actor, source_message):
-        uuid = hashlib.sha256(("report:" + source_message).encode()).hexdigest()[:32]
+    def reply(actor, source_message, command):
         try:
-            messenger.send("open_id", actor, "interactive", report_card(actor), uuid)
+            send_private_reply(store, messenger, actor, source_message, command)
         except Exception:
-            LOG.exception("发送报修表单失败")
+            LOG.exception("发送私聊指令回复失败")
 
     def receive(data):
         event = data.event
@@ -172,8 +185,9 @@ def run(store, app_id, secret, group_id):
             return
         if event.message.message_type != "text" or not event.sender.sender_id.open_id:
             return
-        if json.loads(event.message.content).get("text", "").strip() == "报修":
-            forms.submit(send_form, event.sender.sender_id.open_id, event.message.message_id)
+        command = json.loads(event.message.content).get("text", "").strip()
+        if command in ("报修", "我的工单"):
+            replies.submit(reply, event.sender.sender_id.open_id, event.message.message_id, command)
 
     def on_card(data):
         try:
@@ -186,7 +200,7 @@ def run(store, app_id, secret, group_id):
             text, kind = "暂时无法处理，请稍后重试。", "error"
         return P2CardActionTriggerResponse({"toast": {"type": kind, "content": text}})
 
-    with ThreadPoolExecutor(max_workers=1) as forms:
+    with ThreadPoolExecutor(max_workers=1) as replies:
         handler = (lark.EventDispatcherHandler.builder("", "")
                    .register_p2_im_message_receive_v1(receive)
                    .register_p2_card_action_trigger(on_card).build())
