@@ -27,22 +27,27 @@ def button(label, value):
     return {"tag": "button", "text": plain(label), "type": "primary", "value": value}
 
 
-def form(name, fields, label, value):
+def form(name, fields, label, value, defaults=None):
     inputs = [
         {"tag": "input", "name": key, "label": plain(title), "placeholder": plain(hint), "max_length": limit}
         for key, title, hint, limit in fields
     ]
+    for item in inputs:
+        default = (defaults or {}).get(item["name"])
+        if default:
+            item["default_value"] = default
     submit = button(label, value)
     submit.update(name="submit", action_type="form_submit")
     return {"tag": "form", "name": name, "elements": inputs + [submit]}
 
 
-def report_card(actor):
+def report_card(actor, defaults=None):
     fields = [
         ("location", "地点", "例如：三楼会议室", 100),
         ("description", "故障描述", "例如：投影仪显示无信号", 500),
     ]
-    return card("提交报修", [form("report", fields, "提交报修", {"op": "create", "reporter": actor})])
+    title = "核对报修信息" if defaults else "提交报修"
+    return card(title, [form("report", fields, "提交报修", {"op": "create", "reporter": actor}, defaults)])
 
 
 def ticket_number(ticket_id):
@@ -143,10 +148,16 @@ def deliver_one(store, messenger, group_id, app_id):
     return True
 
 
-def send_private_reply(store, messenger, actor, source_message, command):
-    uuid = hashlib.sha256(f"{command}:{source_message}".encode()).hexdigest()[:32]
-    if command == "报修":
-        messenger.send("open_id", actor, "interactive", report_card(actor), uuid)
+def send_private_reply(store, messenger, actor, source_message, command, extractor=None):
+    uuid = hashlib.sha256(f"reply:{source_message}".encode()).hexdigest()[:32]
+    if command != "我的工单":
+        defaults = None
+        if command != "报修" and extractor is not None:
+            try:
+                defaults = extractor.extract(command)
+            except Exception as error:
+                LOG.warning("AI 提取失败，改用手动表单（%s）", type(error).__name__)
+        messenger.send("open_id", actor, "interactive", report_card(actor, defaults), uuid)
         return
     tickets = store.recent_for_reporter(actor)
     lines = [
@@ -157,7 +168,7 @@ def send_private_reply(store, messenger, actor, source_message, command):
     messenger.send("open_id", actor, "text", {"text": text}, uuid)
 
 
-def run(store, app_id, secret, group_id):
+def run(store, app_id, secret, group_id, extractor=None):
     import lark_oapi as lark
     from lark_oapi.event.callback.model.p2_card_action_trigger import P2CardActionTriggerResponse
 
@@ -175,7 +186,7 @@ def run(store, app_id, secret, group_id):
 
     def reply(actor, source_message, command):
         try:
-            send_private_reply(store, messenger, actor, source_message, command)
+            send_private_reply(store, messenger, actor, source_message, command, extractor)
         except Exception:
             LOG.exception("发送私聊指令回复失败")
 
@@ -188,6 +199,8 @@ def run(store, app_id, secret, group_id):
         command = json.loads(event.message.content).get("text", "").strip()
         if command in ("报修", "我的工单"):
             replies.submit(reply, event.sender.sender_id.open_id, event.message.message_id, command)
+        elif command and extractor is not None:
+            ai_replies.submit(reply, event.sender.sender_id.open_id, event.message.message_id, command)
 
     def on_card(data):
         try:
@@ -200,7 +213,7 @@ def run(store, app_id, secret, group_id):
             text, kind = "暂时无法处理，请稍后重试。", "error"
         return P2CardActionTriggerResponse({"toast": {"type": kind, "content": text}})
 
-    with ThreadPoolExecutor(max_workers=1) as replies:
+    with ThreadPoolExecutor(max_workers=1) as replies, ThreadPoolExecutor(max_workers=2) as ai_replies:
         handler = (lark.EventDispatcherHandler.builder("", "")
                    .register_p2_im_message_receive_v1(receive)
                    .register_p2_card_action_trigger(on_card).build())

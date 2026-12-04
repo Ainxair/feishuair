@@ -33,6 +33,21 @@ $env:FEISHU_OPERATOR_OPEN_IDS = 'ou_运维一,ou_运维二'
 
 默认数据库是 `data/repair.sqlite3`。部署到常驻机器时，可通过 `REPAIR_DATABASE` 指向持久化目录并只运行一个进程。工单和待发消息一起写入数据库，失败消息会记录在 `deliveries` 表并自动重试。长时间未处理的工单需留意飞书卡片的交互和更新有效期。
 
+## 启用 AI 报修
+
+使用支持 OpenAI Chat Completions 格式的模型服务。在启动机器人的同一个 PowerShell 窗口运行以下配置。接口地址使用服务商提供的完整 HTTPS 地址，模型名填写该服务商提供的模型 ID。
+
+```powershell
+$env:REPAIR_AI_URL = 'https://你的模型服务地址/v1/chat/completions'
+$env:REPAIR_AI_MODEL = '你的模型ID'
+$aiSecret = Read-Host '请输入模型 API Key' -AsSecureString
+$env:REPAIR_AI_API_KEY = [System.Net.NetworkCredential]::new('', $aiSecret).Password
+```
+
+重新运行 `python -m repair` 后，私聊机器人发送「三楼会议室投影仪没信号」。机器人将这类私聊文本发送给所配置的模型服务，拿到提取结果后回传可编辑的确认卡片。只发送消息正文的前 2000 个字符，报修人 ID、群 ID 和数据库内容不随请求发送。确认提交才建单。模型请求失败时返回手填表单。
+
+直接发送「报修」仍可打开手填表单，「我的工单」仍可查进度。这两个指令不会调用模型。清除上述三个环境变量并重启即可关闭 AI 入口。
+
 ## 验证
 
 ```powershell

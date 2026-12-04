@@ -2,6 +2,7 @@ import logging
 import os
 from pathlib import Path
 
+from .ai import configured_extractor
 from .feishu import run
 from .store import Store
 
@@ -21,7 +22,7 @@ def main():
     path.parent.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(level=logging.INFO)
     run(Store(path, operators), settings["FEISHU_APP_ID"], settings["FEISHU_APP_SECRET"],
-        settings["FEISHU_OPS_CHAT_ID"])
+        settings["FEISHU_OPS_CHAT_ID"], configured_extractor())
 
 
 if __name__ == "__main__":
