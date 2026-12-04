@@ -19,9 +19,10 @@ def test_only_ops_group_owner_can_change_roster(tmp_path):
             SimpleNamespace(key="@_user_2", id=SimpleNamespace(open_id="ou_operator")),
         ]),
     )
-    add = "@_user_1 添加运维 @_user_2"
+    add = "@_user_1添加运维@_user_2"
     manage_roster(store, messenger, "oc_ops", event, add)
-    messenger.send.assert_not_called()
+    assert messenger.send.call_args.args[3]["text"] == "只有运维群群主可以修改名单。"
+    messenger.send.reset_mock()
     event.sender.sender_id.open_id = "ou_owner"
     manage_roster(store, messenger, "oc_other", event, add)
     messenger.send.assert_not_called()

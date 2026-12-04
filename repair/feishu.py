@@ -2,6 +2,7 @@ import hashlib
 import html
 import json
 import logging
+import re
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event, Thread
 
@@ -10,6 +11,7 @@ from .store import WorkflowError
 LOG = logging.getLogger(__name__)
 STATUS = {"pending": ("待认领", "orange"), "active": ("处理中", "blue"), "done": ("已完成", "green")}
 STATUS["review"] = ("待验收", "orange")
+ROSTER_COMMAND = re.compile(r"\s*(@_user_\d+)\s*(添加运维|移除运维)\s*(@_user_\d+)\s*")
 
 
 def plain(content):
@@ -211,19 +213,27 @@ def manage_roster(store, messenger, group_id, event, text):
     message = event.message
     if message.chat_id != group_id or not message.message_id:
         return
-    parts = text.split()
-    if len(parts) != 3 or parts[1] not in ("添加运维", "移除运维"):
+    command = ROSTER_COMMAND.fullmatch(text)
+    if not command:
         return
+    leading_mention, operation, target_mention = command.groups()
     mentions = {mention.key: mention.id for mention in message.mentions or []}
-    target = mentions.get(parts[2])
-    if parts[0] not in mentions or parts[0] == parts[2] or not target or not target.open_id:
-        return
+    target = mentions.get(target_mention)
     actor = event.sender.sender_id.open_id
-    if not actor or messenger.group_owner(group_id) != actor:
+    if not actor:
         return
-    store.set_operator(message.message_id, target.open_id, parts[1] == "添加运维")
+    owner = messenger.group_owner(group_id)
+    if owner is None:
+        reply = "无法核实群主，请检查机器人的查看群信息权限。"
+    elif owner != actor:
+        reply = "只有运维群群主可以修改名单。"
+    elif leading_mention not in mentions or leading_mention == target_mention or not target or not target.open_id:
+        reply = "请用飞书的 @ 选择机器人和同事。"
+    else:
+        store.set_operator(message.message_id, target.open_id, operation == "添加运维")
+        reply = f"已执行：{operation}。"
     uuid = hashlib.sha256(f"roster:{message.message_id}".encode()).hexdigest()[:32]
-    messenger.send("chat_id", group_id, "text", {"text": f"已执行：{parts[1]}。"}, uuid)
+    messenger.send("chat_id", group_id, "text", {"text": reply}, uuid)
 
 
 def run(store, app_id, secret, group_id, extractor=None):
