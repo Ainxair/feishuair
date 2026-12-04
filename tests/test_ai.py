@@ -1,4 +1,5 @@
 import json
+import pytest
 from io import BytesIO
 from unittest.mock import Mock
 
@@ -24,17 +25,27 @@ def test_model_request_extracts_and_validates_fields(monkeypatch):
     assert extractor.extract("三楼投影仪没信号") == {"location": "三楼", "description": "投影仪没信号"}
 
 
-def test_ai_draft_prefills_editable_card_without_creating_ticket(tmp_path):
+@pytest.mark.parametrize(("defaults", "questions"), [
+    ({"description": "投影仪没信号"}, ["故障发生在哪里？"]),
+    ({"location": "三楼"}, ["设备或设施出了什么问题？"]),
+    ({}, ["故障发生在哪里？", "设备或设施出了什么问题？"]),
+    ({"location": "三楼", "description": "投影仪没信号"}, []),
+])
+def test_ai_draft_prefills_editable_card_without_creating_ticket(tmp_path, defaults, questions):
     store = Store(tmp_path / "repair.db", [])
     messenger = Mock()
     extractor = Mock()
-    extractor.extract.return_value = {"description": "投影仪没信号"}
+    extractor.extract.return_value = defaults
     send_private_reply(store, messenger, "ou_employee", "om_source", "投影仪没信号", extractor)
     target_type, actor, kind, card, uuid = messenger.send.call_args.args
     assert (target_type, actor, kind) == ("open_id", "ou_employee", "interactive")
-    location, description, submit = card["elements"][0]["elements"]
-    assert "default_value" not in location
-    assert description["default_value"] == "投影仪没信号"
+    assert card["header"]["title"]["content"] == ("补充报修信息" if questions else "核对报修信息")
+    assert [element["text"]["content"] for element in card["elements"][:-1]] == (
+        ["\n".join(questions)] if questions else []
+    )
+    location, description, submit = card["elements"][-1]["elements"]
+    assert location.get("default_value") == defaults.get("location")
+    assert description.get("default_value") == defaults.get("description")
     assert submit["value"] == {"op": "create", "reporter": "ou_employee"}
     assert store.recent_for_reporter("ou_employee") == []
 

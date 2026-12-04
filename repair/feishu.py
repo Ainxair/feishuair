@@ -46,8 +46,20 @@ def report_card(actor, defaults=None):
         ("location", "地点", "例如：三楼会议室", 100),
         ("description", "故障描述", "例如：投影仪显示无信号", 500),
     ]
-    title = "核对报修信息" if defaults else "提交报修"
-    return card(title, [form("report", fields, "提交报修", {"op": "create", "reporter": actor}, defaults)])
+    title = "提交报修"
+    elements = []
+    if defaults is not None:
+        questions = [
+            question for key, question in (
+                ("location", "故障发生在哪里？"),
+                ("description", "设备或设施出了什么问题？"),
+            ) if key not in defaults
+        ]
+        title = "补充报修信息" if questions else "核对报修信息"
+        if questions:
+            elements.append({"tag": "div", "text": plain("\n".join(questions))})
+    elements.append(form("report", fields, "提交报修", {"op": "create", "reporter": actor}, defaults))
+    return card(title, elements)
 
 
 def ticket_number(ticket_id):
