@@ -1,0 +1,199 @@
+import hashlib
+import html
+import json
+import logging
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event, Thread
+
+from .store import WorkflowError
+
+LOG = logging.getLogger(__name__)
+STATUS = {"pending": ("待认领", "orange"), "active": ("处理中", "blue"), "done": ("已完成", "green")}
+
+
+def plain(content):
+    return {"tag": "plain_text", "content": content}
+
+
+def card(title, elements, color="blue"):
+    return {
+        "config": {"update_multi": True},
+        "header": {"title": plain(title), "template": color},
+        "elements": elements,
+    }
+
+
+def button(label, value):
+    return {"tag": "button", "text": plain(label), "type": "primary", "value": value}
+
+
+def form(name, fields, label, value):
+    inputs = [
+        {"tag": "input", "name": key, "label": plain(title), "placeholder": plain(hint), "max_length": limit}
+        for key, title, hint, limit in fields
+    ]
+    submit = button(label, value)
+    submit.update(name="submit", action_type="form_submit")
+    return {"tag": "form", "name": name, "elements": inputs + [submit]}
+
+
+def report_card(actor):
+    fields = [
+        ("location", "地点", "例如：三楼会议室", 100),
+        ("description", "故障描述", "例如：投影仪显示无信号", 500),
+    ]
+    return card("提交报修", [form("report", fields, "提交报修", {"op": "create", "reporter": actor})])
+
+
+def ticket_number(ticket_id):
+    return f"BX-{ticket_id:04d}"
+
+
+def group_card(ticket):
+    status, color = STATUS[ticket["status"]]
+    fields = f"状态：{status}\n地点：{ticket['location']}\n故障描述：{ticket['description']}"
+    elements = [{"tag": "div", "text": plain(fields)}]
+    if ticket["assignee"]:
+        actor = html.escape(ticket["assignee"], quote=True)
+        elements.append({"tag": "div", "text": {
+            "tag": "lark_md", "content": f"处理人：<at id={actor}></at>"
+        }})
+    if ticket["status"] == "pending":
+        elements.append({"tag": "action", "actions": [
+            button("认领工单", {"op": "claim", "ticket": ticket["id"]})
+        ]})
+    if ticket["status"] == "active":
+        elements.append(form("resolution", [("result", "处理结果", "填写处理措施和结果", 500)],
+                             "标记完成", {"op": "complete", "ticket": ticket["id"]}))
+    if ticket["result"]:
+        elements.append({"tag": "div", "text": plain("处理结果：" + ticket["result"])})
+    return card(ticket_number(ticket["id"]), elements, color)
+
+
+def callback(store, event):
+    action = event.action
+    value = action.value or {}
+    fields = action.form_value or {}
+    actor = event.operator.open_id
+    message_id = event.context.open_message_id
+    operation = value.get("op")
+    if operation == "create" and actor and actor == value.get("reporter"):
+        ticket = store.create(message_id, actor, fields.get("location"), fields.get("description"))
+        return f"报修已提交 · {ticket_number(ticket)}"
+    if operation in ("claim", "complete") and isinstance(value.get("ticket"), int):
+        result = fields.get("result", "") if operation == "complete" else None
+        if operation == "complete" and result is None:
+            result = ""
+        store.change(value["ticket"], actor, message_id, result)
+        return "认领成功" if operation == "claim" else "已标记完成"
+    raise WorkflowError("当前操作不可用。")
+
+
+class Messenger:
+    def __init__(self, client):
+        self.client = client
+
+    @staticmethod
+    def check(response):
+        if not response.success():
+            raise RuntimeError(f"飞书 API {response.code}: {response.msg}")
+        return response.data
+
+    def send(self, target_type, target, message_type, content, uuid):
+        from lark_oapi.api.im.v1 import CreateMessageRequest, CreateMessageRequestBody
+
+        body = (CreateMessageRequestBody.builder().receive_id(target).msg_type(message_type)
+                .content(json.dumps(content, ensure_ascii=False)).uuid(uuid).build())
+        request = CreateMessageRequest.builder().receive_id_type(target_type).request_body(body).build()
+        data = self.check(self.client.im.v1.message.create(request))
+        if data is None or not data.message_id:
+            raise RuntimeError("飞书未返回消息 ID。")
+        return data.message_id
+
+    def patch(self, message_id, content):
+        from lark_oapi.api.im.v1 import PatchMessageRequest, PatchMessageRequestBody
+
+        body = PatchMessageRequestBody.builder().content(json.dumps(content, ensure_ascii=False)).build()
+        request = PatchMessageRequest.builder().message_id(message_id).request_body(body).build()
+        self.check(self.client.im.v1.message.patch(request))
+
+
+def deliver_one(store, messenger, group_id, app_id):
+    row = store.next_delivery()
+    if row is None:
+        return False
+    uuid = hashlib.sha256(f"{app_id}:{row['kind']}:{row['form_id']}".encode()).hexdigest()[:32]
+    number = ticket_number(row["id"])
+    group_message = None
+    try:
+        if row["kind"] == "group":
+            group_message = messenger.send("chat_id", group_id, "interactive", group_card(row), uuid)
+        elif row["kind"] == "refresh":
+            messenger.patch(row["group_message"], group_card(row))
+        else:
+            notice = f"报修已提交，工单编号 {number}。"
+            if row["kind"] == "result":
+                notice = f"工单 {number} 已完成。\n地点：{row['location']}\n处理结果：{row['result']}"
+            messenger.send("open_id", row["reporter"], "text", {"text": notice}, uuid)
+    except Exception as error:
+        LOG.warning("工单 %s 消息 %s 发送失败，将重试", number, row["kind"])
+        store.retry(row, error)
+    else:
+        store.delivered(row, group_message)
+    return True
+
+
+def run(store, app_id, secret, group_id):
+    import lark_oapi as lark
+    from lark_oapi.event.callback.model.p2_card_action_trigger import P2CardActionTriggerResponse
+
+    messenger = Messenger(lark.Client.builder().app_id(app_id).app_secret(secret).build())
+    stop = Event()
+
+    def deliver():
+        while not stop.is_set():
+            try:
+                if deliver_one(store, messenger, group_id, app_id):
+                    continue
+            except Exception:
+                LOG.exception("处理待发送消息失败")
+            stop.wait(1)
+
+    def send_form(actor, source_message):
+        uuid = hashlib.sha256(("report:" + source_message).encode()).hexdigest()[:32]
+        try:
+            messenger.send("open_id", actor, "interactive", report_card(actor), uuid)
+        except Exception:
+            LOG.exception("发送报修表单失败")
+
+    def receive(data):
+        event = data.event
+        if event.sender.sender_type != "user" or event.message.chat_type != "p2p":
+            return
+        if event.message.message_type != "text" or not event.sender.sender_id.open_id:
+            return
+        if json.loads(event.message.content).get("text", "").strip() == "报修":
+            forms.submit(send_form, event.sender.sender_id.open_id, event.message.message_id)
+
+    def on_card(data):
+        try:
+            text = callback(store, data.event)
+            kind = "success"
+        except WorkflowError as error:
+            text, kind = str(error), "warning"
+        except Exception:
+            LOG.exception("处理卡片回调失败")
+            text, kind = "暂时无法处理，请稍后重试。", "error"
+        return P2CardActionTriggerResponse({"toast": {"type": kind, "content": text}})
+
+    with ThreadPoolExecutor(max_workers=1) as forms:
+        handler = (lark.EventDispatcherHandler.builder("", "")
+                   .register_p2_im_message_receive_v1(receive)
+                   .register_p2_card_action_trigger(on_card).build())
+        worker = Thread(target=deliver, daemon=True)
+        worker.start()
+        try:
+            lark.ws.Client(app_id, secret, event_handler=handler).start()
+        finally:
+            stop.set()
+            worker.join()
