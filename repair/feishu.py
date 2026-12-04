@@ -110,6 +110,13 @@ class Messenger:
     def __init__(self, client):
         self.client = client
 
+    def group_owner(self, group_id):
+        from lark_oapi.api.im.v1 import GetChatRequest
+
+        request = GetChatRequest.builder().chat_id(group_id).user_id_type("open_id").build()
+        data = self.check(self.client.im.v1.chat.get(request))
+        return data.owner_id if data and data.owner_id_type == "open_id" else None
+
     @staticmethod
     def check(response):
         if not response.success():
@@ -180,6 +187,25 @@ def send_private_reply(store, messenger, actor, source_message, command, extract
     messenger.send("open_id", actor, "text", {"text": text}, uuid)
 
 
+def manage_roster(store, messenger, group_id, event, text):
+    message = event.message
+    if message.chat_id != group_id or not message.message_id:
+        return
+    parts = text.split()
+    if len(parts) != 3 or parts[1] not in ("添加运维", "移除运维"):
+        return
+    mentions = {mention.key: mention.id for mention in message.mentions or []}
+    target = mentions.get(parts[2])
+    if parts[0] not in mentions or parts[0] == parts[2] or not target or not target.open_id:
+        return
+    actor = event.sender.sender_id.open_id
+    if not actor or messenger.group_owner(group_id) != actor:
+        return
+    store.set_operator(message.message_id, target.open_id, parts[1] == "添加运维")
+    uuid = hashlib.sha256(f"roster:{message.message_id}".encode()).hexdigest()[:32]
+    messenger.send("chat_id", group_id, "text", {"text": f"已执行：{parts[1]}。"}, uuid)
+
+
 def run(store, app_id, secret, group_id, extractor=None):
     import lark_oapi as lark
     from lark_oapi.event.callback.model.p2_card_action_trigger import P2CardActionTriggerResponse
@@ -204,11 +230,16 @@ def run(store, app_id, secret, group_id, extractor=None):
 
     def receive(data):
         event = data.event
-        if event.sender.sender_type != "user" or event.message.chat_type != "p2p":
+        if event.sender.sender_type != "user":
             return
         if event.message.message_type != "text" or not event.sender.sender_id.open_id:
             return
         command = json.loads(event.message.content).get("text", "").strip()
+        if event.message.chat_type in ("group", "topic_group"):
+            roster_replies.submit(roster_reply, event, command)
+            return
+        if event.message.chat_type != "p2p":
+            return
         if command in ("报修", "我的工单"):
             replies.submit(reply, event.sender.sender_id.open_id, event.message.message_id, command)
         elif command and extractor is not None:
@@ -225,7 +256,17 @@ def run(store, app_id, secret, group_id, extractor=None):
             text, kind = "暂时无法处理，请稍后重试。", "error"
         return P2CardActionTriggerResponse({"toast": {"type": kind, "content": text}})
 
-    with ThreadPoolExecutor(max_workers=1) as replies, ThreadPoolExecutor(max_workers=2) as ai_replies:
+    def roster_reply(event, command):
+        try:
+            manage_roster(store, messenger, group_id, event, command)
+        except Exception:
+            LOG.exception("修改运维名单失败")
+
+    with (
+        ThreadPoolExecutor(max_workers=1) as replies,
+        ThreadPoolExecutor(max_workers=2) as ai_replies,
+        ThreadPoolExecutor(max_workers=1) as roster_replies,
+    ):
         handler = (lark.EventDispatcherHandler.builder("", "")
                    .register_p2_im_message_receive_v1(receive)
                    .register_p2_card_action_trigger(on_card).build())

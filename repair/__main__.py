@@ -13,9 +13,7 @@ def main():
         for key in ("FEISHU_APP_ID", "FEISHU_APP_SECRET", "FEISHU_OPS_CHAT_ID", "FEISHU_OPERATOR_OPEN_IDS")
     }
     operators = {value.strip() for value in settings["FEISHU_OPERATOR_OPEN_IDS"].split(",") if value.strip()}
-    missing = [key for key, value in settings.items() if not value]
-    if not operators and "FEISHU_OPERATOR_OPEN_IDS" not in missing:
-        missing.append("FEISHU_OPERATOR_OPEN_IDS")
+    missing = [key for key, value in settings.items() if not value and key != "FEISHU_OPERATOR_OPEN_IDS"]
     if missing:
         raise SystemExit("请配置环境变量 " + ", ".join(missing))
     path = Path(os.getenv("REPAIR_DATABASE", "data/repair.sqlite3"))

@@ -47,6 +47,13 @@ class Store:
                     last_error TEXT,
                     delivered INTEGER NOT NULL DEFAULT 0
                 );
+                CREATE TABLE IF NOT EXISTS operator_overrides (
+                    actor TEXT PRIMARY KEY,
+                    enabled INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS roster_commands (
+                    message_id TEXT PRIMARY KEY
+                );
             """)
 
     @contextmanager
@@ -90,11 +97,25 @@ class Store:
                 WHERE reporter=? ORDER BY id DESC LIMIT 5
             """, (reporter,)).fetchall()
 
-    def change(self, ticket_id, actor, message_id, result=None):
-        if actor not in self.operators:
-            raise WorkflowError("只有指定运维人员可以操作工单。")
+    def set_operator(self, message_id, actor, enabled):
         with self.connection() as db:
+            inserted = db.execute("INSERT OR IGNORE INTO roster_commands VALUES (?)", (message_id,))
+            if inserted.rowcount:
+                db.execute("""
+                    INSERT INTO operator_overrides VALUES (?, ?)
+                    ON CONFLICT(actor) DO UPDATE SET enabled=excluded.enabled
+                """, (actor, enabled))
+
+    def change(self, ticket_id, actor, message_id, result=None):
+        with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
             if result is None:
+                override = db.execute(
+                    "SELECT enabled FROM operator_overrides WHERE actor=?", (actor,)
+                ).fetchone()
+                allowed = override["enabled"] if override else actor in self.operators
+                if not allowed:
+                    raise WorkflowError("只有指定运维人员可以操作工单。")
                 update = db.execute("""
                     UPDATE tickets SET status='active', assignee=?, claimed_at=?
                     WHERE id=? AND status='pending' AND group_message=?
