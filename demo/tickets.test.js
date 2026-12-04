@@ -1,6 +1,11 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { submit, claim, complete, seed } = require('./tickets');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const { runInNewContext } = require('node:vm');
+const html = readFileSync(join(__dirname, 'index.html'), 'utf8');
+const [, storeCode] = html.match(/<script id="ticket-store">([\s\S]*?)<\/script>/);
+const { submit, claim, complete, seed } = runInNewContext(storeCode + '\nTicketStore');
 
 const form = {
   eventId: 'event-a', actor: 'employee', location: ' 三楼会议室 ',

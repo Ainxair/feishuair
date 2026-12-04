@@ -4,9 +4,115 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>报修工作台</title>
-  <link rel="stylesheet" href="style.css">
-  <script defer src="tickets.js"></script>
-  <script defer src="app.js"></script>
+<style>
+:root {
+  font: 16px/1.5 "Segoe UI", "Microsoft YaHei", sans-serif;
+  color: #18243a;
+  background: #f3f6fb;
+  --line: #e2e8f2;
+  --muted: #52627a;
+  --blue: #244edb;
+  --navy: #14223d;
+}
+* { box-sizing: border-box; }
+body { margin: 0; display: grid; grid-template-columns: 232px minmax(0, 1fr); min-height: 100vh; }
+button, input, textarea, select { font: inherit; }
+button, select { cursor: pointer; }
+button, input, textarea, select { border-radius: 8px; }
+button { color: inherit; }
+:focus-visible { outline: 3px solid #6d90ff; outline-offset: 2px; }
+[hidden] { display: none !important; }
+h1, h2, h3, p { margin: 0; }
+.sidebar { background: var(--navy); color: white; padding: 28px 16px 20px; display: flex; flex-direction: column; gap: 42px; }
+.brand { display: flex; align-items: center; gap: 11px; padding-inline: 5px; color: inherit; text-decoration: none; font-weight: 700; }
+.brand small { display: block; font-size: .8125rem; color: #bac7de; font-weight: 400; }
+.logo { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 12px; background: #315df2; font-size: 30px; line-height: 1; }
+nav { display: grid; gap: 6px; }
+nav button { border: 0; padding: 11px 14px; background: transparent; text-align: left; color: #c6d1e5; }
+nav button span { display: inline-block; width: 26px; }
+nav button:hover, nav .current { color: white; background: #293e67; }
+.identity { margin-top: auto; border-top: 1px solid #344460; padding: 18px 4px 0; }
+.identity label { color: #c6d1e5; margin-bottom: 7px; font-size: .875rem; }
+.identity select { width: 100%; color: white; background-color: #243350; border-color: #465771; }
+.top { min-height: 68px; background: white; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 12px; padding: 0 32px; font-size: .875rem; color: var(--muted); }
+.top strong { color: #18243a; }
+.crumb { color: #78879f; }
+.workspace { max-width: 1400px; padding: 32px; margin: auto; }
+.heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
+h1 { font-size: 2rem; letter-spacing: -.045em; }
+.heading p { margin-top: 5px; color: var(--muted); }
+.primary, .secondary { border: 1px solid transparent; padding: 9px 16px; font-weight: 650; white-space: nowrap; }
+.primary { background: var(--blue); color: white; }
+.primary:hover { background: #193db7; }
+.secondary { background: white; border-color: var(--line); }
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 22px; }
+.stat { border: 1px solid var(--line); border-radius: 13px; background: white; display: flex; align-items: center; gap: 13px; padding: 16px; }
+.stat div > span { color: var(--muted); font-size: .875rem; }
+.stat strong { display: block; font-size: 1.55rem; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.stat-mark { display: grid; place-items: center; border-radius: 10px; width: 40px; height: 40px; font-weight: 700; font-size: 1.25rem; }
+.pending { background: #fff1d9; color: #825008; }
+.active { background: #eaf0ff; color: #2548bd; }
+.done { background: #e0f6eb; color: #196747; }
+.layout { display: grid; grid-template-columns: minmax(240px, .85fr) minmax(0, 1.3fr); align-items: start; gap: 18px; }
+.panel { border: 1px solid var(--line); border-radius: 14px; background: white; min-width: 0; }
+.panel > header, dialog header, dialog footer { padding: 16px 19px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.panel > header { border-bottom: 1px solid var(--line); }
+h2 { font-size: 1.0625rem; }
+select { appearance: none; border: 1px solid var(--line); padding: 7px 28px 7px 10px; color: inherit; background: linear-gradient(45deg, transparent 50%, #7686a3 50%) calc(100% - 13px) 50% / 5px 5px no-repeat, linear-gradient(135deg, #7686a3 50%, transparent 50%) calc(100% - 8px) 50% / 5px 5px no-repeat #fff; font-size: .875rem; }
+#queue { display: grid; gap: 8px; padding: 10px; }
+.ticket { display: grid; gap: 3px; width: 100%; text-align: left; border: 1px solid transparent; background: #f7f9fd; padding: 11px 12px; }
+.ticket:hover { border-color: #adbef6; }
+.ticket.selected { border-color: #8fa7f8; background: #edf2ff; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ticket-id { color: #3957a6; font-size: .8125rem; font-weight: 700; letter-spacing: .04em; }
+.badge { border-radius: 999px; padding: 2px 8px; font-size: .875rem; font-weight: 650; white-space: nowrap; }
+.summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: .875rem; }
+.ticket strong, .problem, .result p { overflow-wrap: anywhere; }
+.meta { color: var(--muted); font-size: .8125rem; margin-top: 4px; }
+.detail-body { padding: 19px; }
+.location { font-size: 1.4rem; margin-top: 3px; overflow-wrap: anywhere; }
+.problem { color: var(--muted); white-space: pre-wrap; margin: 5px 0 16px; }
+dl { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 0; background: #f4f7fc; padding: 12px; border-radius: 8px; }
+dt { color: var(--muted); font-size: .875rem; }
+dd { margin: 0; font-weight: 650; }
+.actions, #complete-form, .result { margin-top: 16px; }
+#complete-form button { margin-top: 8px; }
+.result { background: #ecf8f2; border-radius: 8px; padding: 12px; color: #195b41; }
+.result p { margin-top: 4px; white-space: pre-wrap; }
+.history { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 15px; }
+.history h3, .result h3 { font-size: .9375rem; }
+ol { list-style: none; margin: 10px 0 0; padding: 0; }
+li { display: grid; border-left: 2px solid #dce5ff; margin-left: 5px; padding: 0 0 10px 13px; font-size: .875rem; }
+li:last-child { padding-bottom: 0; }
+li span, .empty { color: var(--muted); }
+.empty { padding: 18px; }
+dialog { width: min(460px, calc(100% - 32px)); border: 1px solid var(--line); border-radius: 14px; padding: 0; color: inherit; box-shadow: 0 18px 70px #101c3440; }
+dialog::backdrop { background: #101b3d80; }
+dialog label, dialog .error { margin: 0 19px 12px; }
+label { display: block; font-weight: 650; }
+input, textarea { display: block; width: 100%; margin-top: 6px; padding: 9px 10px; border: 1px solid #aebcd3; color: inherit; }
+textarea { resize: vertical; }
+dialog header .close { border: 0; background: #edf1fa; font-size: 1.25rem; width: 34px; }
+dialog footer { justify-content: end; border-top: 1px solid var(--line); }
+.error { color: #a52431; }
+.toast { position: fixed; right: 24px; bottom: 24px; background: var(--navy); color: white; padding: 12px 16px; border-radius: 9px; box-shadow: 0 6px 22px #14223d40; }
+@media (max-width: 850px) {
+  body { grid-template-columns: 1fr; }
+  .sidebar { gap: 13px; padding: 12px 16px; flex-direction: row; flex-wrap: wrap; align-items: center; }
+  nav { display: flex; }
+  .identity { margin: 0 0 0 auto; padding: 0; border: 0; }
+  .identity label { margin-bottom: 2px; }
+  .top { padding-inline: 18px; min-height: 48px; }
+  .workspace { padding: 19px 16px; }
+}
+@media (max-width: 590px) {
+  .layout { grid-template-columns: 1fr; }
+  .heading { align-items: flex-start; flex-direction: column; }
+  .stats { gap: 6px; }
+  .stat { gap: 6px; padding: 8px; }
+  .stat-mark { height: 25px; width: 25px; font-size: .9rem; }
+}
+</style>
 </head>
 <body>
   <aside class="sidebar">
@@ -49,5 +155,259 @@
       <footer><button type="button" class="close secondary">取消</button><button class="primary">提交报修</button></footer>
     </form>
   </dialog>
+<noscript>此演示需要 JavaScript。请使用 Chrome 或 Edge 打开此文件。</noscript>
+<script id="ticket-store">
+const TicketStore = (() => {
+  const names = { employee: '林晓', 'ops-a': '陈宇', 'ops-b': '周宁' };
+  const statuses = { pending: '待认领', active: '处理中', done: '已完成' };
+  const now = () => new Date().toISOString();
+  const isOperator = (actor) => actor === 'ops-a' || actor === 'ops-b';
+
+  function submit(tickets, { eventId, actor, location, description }) {
+    if (actor !== 'employee' || !eventId) throw new Error('无法提交报修。');
+    const existing = tickets.find((ticket) => ticket.eventId === eventId);
+    if (existing) return existing;
+    if (!location.trim() || !description.trim()) throw new Error('请填写地点和故障描述。');
+    const ticket = {
+      id: 'BX-' + String(tickets.length + 1).padStart(4, '0'),
+      eventId, reporter: actor, location: location.trim(), description: description.trim(),
+      status: 'pending', createdAt: now()
+    };
+    tickets.unshift(ticket);
+    return ticket;
+  }
+
+  function claim(ticket, actor) {
+    if (!isOperator(actor)) throw new Error('只有运维人员可以认领。');
+    if (ticket.status !== 'pending') throw new Error('该工单已被认领。');
+    Object.assign(ticket, { status: 'active', assignee: actor, claimedAt: now() });
+  }
+
+  function complete(ticket, actor, result) {
+    if (!isOperator(actor) || ticket.status !== 'active' || ticket.assignee !== actor) {
+      throw new Error('只有当前处理人可以完成这张工单。');
+    }
+    if (!result.trim()) throw new Error('请填写处理结果。');
+    Object.assign(ticket, { status: 'done', result: result.trim(), completedAt: now() });
+  }
+
+  function seed() {
+    const tickets = [];
+    const examples = [
+      ['一楼前台', '访客登记机无法打印凭条', '2026-12-04T01:10:00Z'],
+      ['二楼办公区', '办公区无线网络频繁断开', '2026-12-04T01:40:00Z'],
+      ['三楼会议室', '投影仪连接电脑后显示无信号', '2026-12-04T02:15:00Z']
+    ];
+    examples.forEach(([location, description, createdAt], index) => {
+      const ticket = submit(tickets, { eventId: 'sample-' + index, actor: 'employee', location, description });
+      ticket.createdAt = createdAt;
+      if (index < 2) {
+        claim(ticket, 'ops-a');
+        ticket.claimedAt = '2026-12-04T01:50:00Z';
+      }
+      if (index === 0) {
+        complete(ticket, 'ops-a', '已重新安装打印驱动，测试打印正常。');
+        ticket.completedAt = '2026-12-04T02:05:00Z';
+      }
+    });
+    return tickets;
+  }
+
+  return { names, statuses, isOperator, submit, claim, complete, seed };
+})();
+
+</script>
+<script>
+const { names, statuses, isOperator, submit, claim, complete, seed } = TicketStore;
+const storageKey = 'repair-workbench-demo-v1';
+const byId = (id) => document.getElementById(id);
+const actorPicker = byId('actor');
+const filter = byId('filter');
+const dialog = byId('dialog');
+const report = byId('report');
+let tickets = seed();
+let selectedId = tickets[0].id;
+let eventId;
+let noticeTimer;
+
+function readTickets() {
+  try {
+    const saved = localStorage.getItem(storageKey);
+    if (saved) tickets = JSON.parse(saved);
+  } catch {
+    // The demo still works in memory when browser storage is restricted.
+  }
+}
+
+function saveTickets() {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(tickets));
+  } catch {
+    // Keep the current session usable.
+  }
+}
+
+function escape(value) {
+  return String(value).replace(/[&<>"']/g, (char) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  })[char]);
+}
+
+const formatDate = new Intl.DateTimeFormat('zh-CN', {
+  month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false
+});
+const time = (value) => formatDate.format(new Date(value));
+const badge = (status) => '<span class="badge ' + status + '">' + statuses[status] + '</span>';
+
+function notify(message) {
+  const notice = byId('notice');
+  clearTimeout(noticeTimer);
+  notice.textContent = message;
+  notice.hidden = false;
+  noticeTimer = setTimeout(() => { notice.hidden = true; }, 4500);
+}
+
+function timeline(ticket) {
+  const steps = [['提交报修', ticket.createdAt, ticket.reporter]];
+  if (ticket.claimedAt) steps.push(['认领工单', ticket.claimedAt, ticket.assignee]);
+  if (ticket.completedAt) steps.push(['完成工单', ticket.completedAt, ticket.assignee]);
+  return steps.reverse().map(([label, date, person]) =>
+    '<li><strong>' + label + '</strong><span>' + names[person] + ' · ' + time(date) + '</span></li>'
+  ).join('');
+}
+
+function renderDetail(ticket, actor) {
+  const detail = byId('detail');
+  if (!ticket) {
+    detail.innerHTML = '<header><h2>工单详情</h2></header><p class="empty">选择一张工单查看详情。</p>';
+    return;
+  }
+  let action = '';
+  if (ticket.status === 'pending' && isOperator(actor)) {
+    action = '<div class="actions"><button class="primary" data-action="claim">认领工单</button></div>';
+  }
+  if (ticket.status === 'active' && ticket.assignee === actor) {
+    action = '<form id="complete-form"><label>处理结果<textarea name="result" rows="3" maxlength="500" required placeholder="说明采取的措施和处理结果"></textarea></label><button class="primary">标记完成</button></form>';
+  }
+  const result = ticket.status === 'done'
+    ? '<section class="result"><h3>' + (isOperator(actor) ? '处理结果' : '机器人通知 · 报修已完成') +
+      '</h3><p>' + escape(ticket.result) + '</p></section>'
+    : '';
+  detail.innerHTML = `
+    <header><h2>工单详情</h2>${badge(ticket.status)}</header>
+    <div class="detail-body">
+      <span class="ticket-id">${ticket.id}</span>
+      <h3 class="location">${escape(ticket.location)}</h3>
+      <p class="problem">${escape(ticket.description)}</p>
+      <dl><div><dt>报修人</dt><dd>${names[ticket.reporter]}</dd></div>
+      <div><dt>处理人</dt><dd>${names[ticket.assignee] || '待分配'}</dd></div></dl>
+      ${action}${result}
+      <section class="history"><h3>流转记录</h3><ol>${timeline(ticket)}</ol></section>
+    </div>`;
+}
+
+function render() {
+  const actor = actorPicker.value;
+  const ops = isOperator(actor);
+  const title = ops ? '运维工单' : '我的报修';
+  byId('title').textContent = title;
+  byId('breadcrumb').textContent = title;
+  byId('description').textContent = ops ? '查看运维群收到的工单，认领并记录处理结果。' : '提交办公设备故障，查看处理进度和结果。';
+  byId('new-ticket').hidden = ops;
+  document.querySelectorAll('[data-view]').forEach((button) => {
+    const current = button.dataset.view === (ops ? 'ops' : 'employee');
+    button.classList.toggle('current', current);
+    button.setAttribute('aria-pressed', String(current));
+  });
+  const visible = ops ? tickets : tickets.filter((ticket) => ticket.reporter === actor);
+  byId('stats').innerHTML = Object.entries(statuses).map(([status, label]) =>
+    '<div class="stat"><span class="stat-mark ' + status + '" aria-hidden="true">' +
+      { pending: '◷', active: '↻', done: '✓' }[status] + '</span><div><span>' + label +
+      '</span><strong>' + visible.filter((ticket) => ticket.status === status).length + '</strong></div></div>'
+  ).join('');
+  const filtered = visible.filter((ticket) => filter.value === 'all' || ticket.status === filter.value);
+  const selected = filtered.find((ticket) => ticket.id === selectedId) || filtered[0];
+  selectedId = selected?.id;
+  byId('queue').innerHTML = filtered.map((ticket) => `
+    <button class="ticket ${ticket === selected ? 'selected' : ''}" data-ticket="${ticket.id}" aria-pressed="${ticket === selected}">
+      <span class="row"><span class="ticket-id">${ticket.id}</span>${badge(ticket.status)}</span>
+      <strong>${escape(ticket.location)}</strong><span class="summary">${escape(ticket.description)}</span>
+      <span class="meta">${time(ticket.createdAt)} · ${names[ticket.assignee] || '待分配'}</span>
+    </button>`).join('') || '<p class="empty">此状态下暂无工单。</p>';
+  renderDetail(selected, actor);
+}
+
+function operate(action, result) {
+  readTickets();
+  const ticket = tickets.find((item) => item.id === selectedId);
+  try {
+    if (!ticket) throw new Error('工单不存在。');
+    action(ticket, actorPicker.value, result);
+    saveTickets();
+    filter.value = 'all';
+    render();
+    notify(action === claim ? '认领成功' : '工单已完成，报修人可查看结果。');
+  } catch (error) {
+    notify(error.message);
+  }
+}
+
+document.querySelector('nav').addEventListener('click', (event) => {
+  const view = event.target.closest('[data-view]')?.dataset.view;
+  if (!view) return;
+  actorPicker.value = view === 'employee' ? 'employee' : (isOperator(actorPicker.value) ? actorPicker.value : 'ops-a');
+  actorPicker.dispatchEvent(new Event('change'));
+});
+actorPicker.addEventListener('change', () => {
+  filter.value = 'all';
+  render();
+});
+filter.addEventListener('change', render);
+byId('queue').addEventListener('click', (event) => {
+  const ticket = event.target.closest('[data-ticket]');
+  if (!ticket) return;
+  selectedId = ticket.dataset.ticket;
+  render();
+  byId('queue').querySelector('.selected').focus();
+});
+byId('new-ticket').addEventListener('click', () => {
+  report.reset();
+  byId('form-error').textContent = '';
+  eventId = Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
+  dialog.showModal();
+});
+dialog.querySelectorAll('.close').forEach((button) => button.addEventListener('click', () => dialog.close()));
+report.addEventListener('submit', (event) => {
+  event.preventDefault();
+  readTickets();
+  try {
+    const fields = Object.fromEntries(new FormData(report));
+    const ticket = submit(tickets, { ...fields, eventId, actor: actorPicker.value });
+    saveTickets();
+    selectedId = ticket.id;
+    filter.value = 'all';
+    dialog.close();
+    render();
+    notify('报修已提交 · ' + ticket.id);
+  } catch (error) {
+    byId('form-error').textContent = error.message;
+  }
+});
+byId('detail').addEventListener('click', (event) => {
+  if (event.target.closest('[data-action="claim"]')) operate(claim);
+});
+byId('detail').addEventListener('submit', (event) => {
+  event.preventDefault();
+  operate(complete, new FormData(event.target).get('result'));
+});
+window.addEventListener('storage', (event) => {
+  if (event.key !== storageKey) return;
+  readTickets();
+  render();
+});
+
+readTickets();
+render();
+</script>
 </body>
 </html>
