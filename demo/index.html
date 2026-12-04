@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>报修工作台</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="tickets.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <a class="brand" href="./index.html"><span class="logo" aria-hidden="true">◇</span><span>报修工作台<small>流程演示</small></span></a>
+    <nav aria-label="工作台视图">
+      <button data-view="employee"><span aria-hidden="true">▤</span> 我的报修</button>
+      <button data-view="ops"><span aria-hidden="true">▦</span> 运维工单</button>
+    </nav>
+    <div class="identity"><label for="actor">演示身份</label>
+      <select id="actor">
+        <option value="employee">林晓 · 报修人</option>
+        <option value="ops-a">陈宇 · 运维</option>
+        <option value="ops-b">周宁 · 运维</option>
+      </select>
+    </div>
+  </aside>
+  <main>
+    <header class="top"><span>工作台</span><span class="crumb">/</span><strong id="breadcrumb"></strong></header>
+    <div class="workspace">
+      <div class="heading"><div><h1 id="title"></h1><p id="description"></p></div><button class="primary" id="new-ticket">＋ 提交报修</button></div>
+      <section class="stats" id="stats" aria-label="工单统计"></section>
+      <div class="layout">
+        <section class="panel queue" aria-labelledby="queue-title">
+          <header><h2 id="queue-title">工单列表</h2><select id="filter" aria-label="筛选工单状态">
+            <option value="all">全部状态</option><option value="pending">待认领</option><option value="active">处理中</option><option value="done">已完成</option>
+          </select></header>
+          <div id="queue"></div>
+        </section>
+        <section class="panel detail" aria-label="工单详情" id="detail"></section>
+      </div>
+      <div class="toast" id="notice" role="status" hidden></div>
+    </div>
+  </main>
+  <dialog id="dialog">
+    <form id="report">
+      <header><h2>提交报修</h2><button type="button" class="close" aria-label="关闭">×</button></header>
+      <label>地点<input name="location" maxlength="100" placeholder="例如：三楼会议室" required></label>
+      <label>故障描述<textarea name="description" maxlength="500" placeholder="例如：连接电脑后，投影仪显示无信号" required rows="4"></textarea></label>
+      <p class="error" id="form-error" role="alert"></p>
+      <footer><button type="button" class="close secondary">取消</button><button class="primary">提交报修</button></footer>
+    </form>
+  </dialog>
+</body>
+</html>
