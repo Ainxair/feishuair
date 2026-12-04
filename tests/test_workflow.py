@@ -55,9 +55,28 @@ def test_full_flow(workflow):
     callback(store, event("ops-a", "group-message", {"op": "complete", "ticket": 1},
                           {"result": "更换连接线"}))
     drain(store, transport)
-    assert "已完成" in str(transport.patched[-1][1])
+    assert "待验收" in str(transport.patched[-1][1])
     assert transport.sent[-1][1] == "employee"
-    assert "更换连接线" in transport.sent[-1][3]["text"]
+    first_card = transport.sent[-1][3]
+    assert "更换连接线" in first_card["elements"][0]["text"]["content"]
+    accept, reopen = [action["value"] for action in first_card["elements"][1]["actions"]]
+    with pytest.raises(WorkflowError, match="报修人"):
+        callback(store, event("ops-a", "private-message", reopen, {}))
+    assert "重新打开" in callback(store, event("employee", "private-message", reopen, {}))
+    drain(store, transport)
+    assert "待认领" in str(transport.patched[-1][1])
+    store.change(1, "ops-b", "group-message")
+    store.change(1, "ops-b", "group-message", "更换投影仪")
+    drain(store, transport)
+    with pytest.raises(WorkflowError, match="待验收"):
+        callback(store, event("employee", "private-message", accept, {}))
+    current = transport.sent[-1][3]["elements"][1]["actions"][0]["value"]
+    assert current["review"] != accept["review"]
+    assert callback(store, event("employee", "private-message", current, {})) == "已确认解决"
+    with pytest.raises(WorkflowError, match="待验收"):
+        callback(store, event("employee", "private-message", current, {}))
+    drain(store, transport)
+    assert "已完成" in str(transport.patched[-1][1])
     with store.connection() as db:
         ticket = db.execute("SELECT * FROM tickets").fetchone()
         assert ticket["created_at"] <= ticket["claimed_at"] <= ticket["completed_at"]
@@ -135,7 +154,7 @@ def test_my_tickets_show_only_reporters_latest_five_with_current_status(workflow
     ]
     store.change(latest, "ops-a", "group-message", "已修复")
     send_private_reply(store, transport, "employee", "query-2", "我的工单")
-    assert "BX-0006 · 地点6 · 已完成" in transport.sent[-1][3]["text"]
+    assert "BX-0006 · 地点6 · 待验收" in transport.sent[-1][3]["text"]
     send_private_reply(store, transport, "other", "query-3", "我的工单")
     assert transport.sent[-1][3]["text"].splitlines()[1:] == ["BX-0007 · 其他人的地点 · 待认领"]
 

@@ -124,7 +124,7 @@ class Store:
             else:
                 result = required(result, "处理结果", 500)
                 update = db.execute("""
-                    UPDATE tickets SET status='done', result=?, completed_at=?
+                    UPDATE tickets SET status='review', result=?, completed_at=?
                     WHERE id=? AND status='active' AND assignee=? AND group_message=?
                 """, (result, timestamp(), ticket_id, actor, message_id))
                 error = "只有当前处理人可以完成工单。"
@@ -132,7 +132,23 @@ class Store:
                 raise WorkflowError(error)
             self.enqueue(db, ticket_id, "refresh")
             if result is not None:
-                self.enqueue(db, ticket_id, "result")
+                self.enqueue(db, ticket_id, "review")
+
+    def review(self, ticket_id, actor, delivery_id, accepted):
+        with self.connection() as db:
+            update = db.execute("""
+                UPDATE tickets SET status=?,
+                    assignee=CASE WHEN ? THEN assignee END,
+                    result=CASE WHEN ? THEN result END,
+                    claimed_at=CASE WHEN ? THEN claimed_at END,
+                    completed_at=CASE WHEN ? THEN completed_at END
+                WHERE id=? AND reporter=? AND status='review'
+                    AND ?=(SELECT MAX(id) FROM deliveries WHERE ticket_id=tickets.id AND kind='review')
+            """, ("done" if accepted else "pending", accepted, accepted, accepted, accepted,
+                  ticket_id, actor, delivery_id))
+            if not update.rowcount:
+                raise WorkflowError("只有报修人可以操作当前待验收的工单。")
+            self.enqueue(db, ticket_id, "refresh")
 
     def next_delivery(self):
         with self.connection() as db:

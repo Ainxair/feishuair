@@ -9,6 +9,7 @@ from .store import WorkflowError
 
 LOG = logging.getLogger(__name__)
 STATUS = {"pending": ("待认领", "orange"), "active": ("处理中", "blue"), "done": ("已完成", "green")}
+STATUS["review"] = ("待验收", "orange")
 
 
 def plain(content):
@@ -97,6 +98,10 @@ def callback(store, event):
     if operation == "create" and actor and actor == value.get("reporter"):
         ticket = store.create(message_id, actor, fields.get("location"), fields.get("description"))
         return f"报修已提交 · {ticket_number(ticket)}"
+    if operation in ("accept", "reopen") and type(value.get("ticket")) is int and type(value.get("review")) is int:
+        accepted = operation == "accept"
+        store.review(value["ticket"], actor, value["review"], accepted)
+        return "已确认解决" if accepted else "工单已重新打开，等待运维认领"
     if operation in ("claim", "complete") and isinstance(value.get("ticket"), int):
         result = fields.get("result", "") if operation == "complete" else None
         if operation == "complete" and result is None:
@@ -114,14 +119,15 @@ class Messenger:
         from lark_oapi.api.im.v1 import GetChatRequest
 
         request = GetChatRequest.builder().chat_id(group_id).user_id_type("open_id").build()
-        data = self.check(self.client.im.v1.chat.get(request))
+        response = self.client.im.v1.chat.get(request)
+        self.check(response)
+        data = response.data
         return data.owner_id if data and data.owner_id_type == "open_id" else None
 
     @staticmethod
     def check(response):
         if not response.success():
             raise RuntimeError(f"飞书 API {response.code}: {response.msg}")
-        return response.data
 
     def send(self, target_type, target, message_type, content, uuid):
         from lark_oapi.api.im.v1 import CreateMessageRequest, CreateMessageRequestBody
@@ -129,7 +135,9 @@ class Messenger:
         body = (CreateMessageRequestBody.builder().receive_id(target).msg_type(message_type)
                 .content(json.dumps(content, ensure_ascii=False)).uuid(uuid).build())
         request = CreateMessageRequest.builder().receive_id_type(target_type).request_body(body).build()
-        data = self.check(self.client.im.v1.message.create(request))
+        response = self.client.im.v1.message.create(request)
+        self.check(response)
+        data = response.data
         if data is None or not data.message_id:
             raise RuntimeError("飞书未返回消息 ID。")
         return data.message_id
@@ -154,6 +162,18 @@ def deliver_one(store, messenger, group_id, app_id):
             group_message = messenger.send("chat_id", group_id, "interactive", group_card(row), uuid)
         elif row["kind"] == "refresh":
             messenger.patch(row["group_message"], group_card(row))
+        elif row["kind"] == "review":
+            if row["status"] == "review":
+                review_id = row["delivery_id"]
+                uuid = hashlib.sha256(f"{app_id}:review:{row['form_id']}:{review_id}".encode()).hexdigest()[:32]
+                content = card(f"{number} 待验收", [
+                    {"tag": "div", "text": plain(f"地点：{row['location']}\n处理结果：{row['result']}")},
+                    {"tag": "action", "actions": [
+                        button(label, {"op": op, "ticket": row["id"], "review": review_id})
+                        for label, op in (("确认解决", "accept"), ("重新打开", "reopen"))
+                    ]},
+                ])
+                messenger.send("open_id", row["reporter"], "interactive", content, uuid)
         else:
             notice = f"报修已提交，工单编号 {number}。"
             if row["kind"] == "result":
